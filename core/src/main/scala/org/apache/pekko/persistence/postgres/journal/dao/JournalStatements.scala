@@ -44,13 +44,11 @@ final class JournalStatements(
   private val metadata = qualified(metadataTableCfg.schemaName, metadataTableCfg.tableName)
   private val persistenceId = quote(columns.persistenceId)
   private val sequenceNumber = quote(columns.sequenceNumber)
-  private val deleted = quote(columns.deleted)
 
   // The columns of RowCodecs.readJournalRow, in its order
   private val selectedColumns = Sql.join(
     List(
       columns.ordering,
-      columns.deleted,
       columns.persistenceId,
       columns.sequenceNumber,
       columns.message,
@@ -70,11 +68,11 @@ final class JournalStatements(
     sql"select coalesce((select ${quote(metadataColumns.maxSequenceNumber)} from $metadata " ++
       sql"where ${quote(metadataColumns.persistenceId)} = ? limit 1), ($highestSequenceNrSql))"
 
-  /** `persistence_id, from sequence number, to sequence number, limit`: the events of a persistence id that are not
-    * deleted, from a sequence number to another (both included), in sequence number order, at most a number of them.
+  /** `persistence_id, from sequence number, to sequence number, limit`: the events of a persistence id, from a sequence
+    * number to another (both included), in sequence number order, at most a number of them.
     */
   val messagesSql: Sql =
-    sql"select $selectedColumns from $journal where $persistenceId = ? and $deleted = false " ++
+    sql"select $selectedColumns from $journal where $persistenceId = ? " ++
       sql"and $sequenceNumber >= ? and $sequenceNumber <= ? order by $sequenceNumber limit ?"
 
   /** `persistence_id, from sequence number, to sequence number, persistence_id, lowest ordering otherwise, limit`:
@@ -84,7 +82,7 @@ final class JournalStatements(
     * to skip the partitions below it.
     */
   val messagesMinOrderingBoundedSql: Sql =
-    sql"select $selectedColumns from $journal where $persistenceId = ? and $deleted = false " ++
+    sql"select $selectedColumns from $journal where $persistenceId = ? " ++
       sql"and $sequenceNumber >= ? and $sequenceNumber <= ? and ${quote(columns.ordering)} >= coalesce((select " ++
       sql"${quote(metadataColumns.minOrdering)} from $metadata where ${quote(metadataColumns.persistenceId)} = ? " ++
       sql"limit 1), ?) order by $sequenceNumber limit ?"
@@ -93,36 +91,29 @@ final class JournalStatements(
     Sql.join(List(columns.sequenceNumber, columns.message, columns.metadata).map(quote), ", ")
 
   /** [[messagesSql]] reduced to what a replay delivers: the sequence number, payload and metadata of each event. The
-    * persistence id is known, the deleted events are filtered out, and neither `ordering` nor the tags are part of a
-    * replayed event: fewer columns to send and decode (the tags' `int[]` costs the most to decode).
+    * persistence id is known, and neither `ordering` nor the tags are part of a replayed event: fewer columns to send
+    * and decode (the tags' `int[]` costs the most to decode).
     */
   val replayedMessagesSql: Sql =
-    sql"select $replayedColumns from $journal where $persistenceId = ? and $deleted = false " ++
+    sql"select $replayedColumns from $journal where $persistenceId = ? " ++
       sql"and $sequenceNumber >= ? and $sequenceNumber <= ? order by $sequenceNumber limit ?"
 
   /** [[replayedMessagesSql]] with `ordering` bounded as in [[messagesMinOrderingBoundedSql]]. */
   val replayedMessagesMinOrderingBoundedSql: Sql =
-    sql"select $replayedColumns from $journal where $persistenceId = ? and $deleted = false " ++
+    sql"select $replayedColumns from $journal where $persistenceId = ? " ++
       sql"and $sequenceNumber >= ? and $sequenceNumber <= ? and ${quote(columns.ordering)} >= coalesce((select " ++
       sql"${quote(metadataColumns.minOrdering)} from $metadata where ${quote(metadataColumns.persistenceId)} = ? " ++
       sql"limit 1), ?) order by $sequenceNumber limit ?"
 
-  /** `persistence_id, to sequence number`: marks the events of a persistence id up to a sequence number as deleted
-    * (logical deletion).
+  /** `persistence_id, to sequence number`: deletes the events of a persistence id up to a sequence number. Every one of
+    * them goes, the highest included: the highest sequence number of the persistence id then comes from the journal
+    * metadata table, whose `max_sequence_number` a delete leaves as it was, which is why the journal only deletes with
+    * `use-journal-metadata` (see [[BaseByteArrayJournalDao.delete]]). Written as 0.9.x wrote its hard delete, the
+    * columns qualified with the table's full name, so that it keeps that statement's fingerprint in pganalyze.
     */
-  val markAsDeletedSql: Sql =
-    sql"update $journal set $deleted = true where ${inJournal(columns.persistenceId)} = ? and " ++
-      sql"${inJournal(columns.sequenceNumber)} <= ? and ${inJournal(columns.deleted)} = false"
-
-  /** `persistence_id, to sequence number, persistence_id, persistence_id`: hard deletion. Marks the events up to a
-    * sequence number as deleted, then deletes every event below the highest one marked, which is kept so that the
-    * highest sequence number of the persistence id stays known (as [[org.apache.pekko.persistence.journal.JournalSpec]]
-    * requires). Two statements sent together: Postgres runs them in one implicit transaction, so they apply atomically,
-    * in one round trip where 0.9.x took four (an explicit transaction around an UPDATE, a SELECT and a DELETE).
-    */
-  val hardDeleteSql: Sql =
-    sql"$markAsDeletedSql;\ndelete from $journal where $persistenceId = ? and $sequenceNumber < " ++
-      sql"(select max($sequenceNumber) from $journal where $persistenceId = ? and $deleted = true)"
+  val deleteSql: Sql =
+    sql"delete from $journal where ${inJournal(columns.persistenceId)} = ? and " ++
+      sql"${inJournal(columns.sequenceNumber)} <= ?"
 
   /** `message, metadata, persistence_id, sequence number`: replaces the payload and metadata of one event; its tags
     * stay.
@@ -161,8 +152,8 @@ final class JournalStatements(
     try if (rs.next()) rs.getLong(1) else 0L
     finally rs.close()
 
-  /** Reads the events of a persistence id that are not deleted, from `fromSequenceNr` to `toSequenceNr` (both
-    * included), in sequence number order, at most `limit` of them, and hands each row to `f` as it is read.
+  /** Reads the events of a persistence id, from `fromSequenceNr` to `toSequenceNr` (both included), in sequence number
+    * order, at most `limit` of them, and hands each row to `f` as it is read.
     *
     * @return
     *   the number of rows read
@@ -239,20 +230,11 @@ final class JournalStatements(
       count
     } finally rs.close()
 
-  /** Logical deletion of the events of a persistence id up to `toSequenceNr`. */
-  def markAsDeleted(connection: Connection, persistenceId: String, toSequenceNr: Long): Unit =
-    execute(connection, markAsDeletedSql) { ps =>
+  /** Deletes the events of a persistence id up to `toSequenceNr`, the highest one included. */
+  def delete(connection: Connection, persistenceId: String, toSequenceNr: Long): Unit =
+    execute(connection, deleteSql) { ps =>
       ps.setString(1, persistenceId)
       ps.setLong(2, toSequenceNr)
-    }
-
-  /** Hard deletion of the events of a persistence id up to `toSequenceNr`, the highest one marked deleted excepted. */
-  def hardDelete(connection: Connection, persistenceId: String, toSequenceNr: Long): Unit =
-    execute(connection, hardDeleteSql) { ps =>
-      ps.setString(1, persistenceId)
-      ps.setLong(2, toSequenceNr)
-      ps.setString(3, persistenceId)
-      ps.setString(4, persistenceId)
     }
 
   /** Replaces the payload and metadata of one event. */

@@ -18,7 +18,7 @@ class PartitionedReadJournalDao(
 )(implicit val ec: ExecutionContext, val mat: Materializer)
     extends BaseByteArrayReadJournalDao {
 
-  val queries = new ReadJournalQueries(readJournalConfig.journalTableConfiguration, readJournalConfig.includeDeleted)
+  val queries = new ReadJournalQueries(readJournalConfig.journalTableConfiguration)
   private val metadataQueries: ReadJournalMetadataQueries = new ReadJournalMetadataQueries(
     readJournalConfig.journalMetadataTableConfiguration
   )

@@ -47,7 +47,7 @@ final private[dao] class JournalRowsInsert(
   private val statementPrefix: Sql = {
     val table = Sql.qualified(journalTableCfg.schemaName, journalTableCfg.tableName)
     val columns = orderingSequence.map(_ => names.ordering).toList ++
-      List(names.deleted, names.persistenceId, names.sequenceNumber, names.message, names.tags, names.metadata)
+      List(names.persistenceId, names.sequenceNumber, names.message, names.tags, names.metadata)
     sql"insert into $table (${Sql.join(columns.map(quote), ",")}) values "
   }
 
@@ -132,10 +132,10 @@ final private[dao] class JournalRowsInsert(
 
 private[dao] object JournalRowsInsert {
 
-  /** Most rows inserted by one statement. Postgres accepts at most 65535 bind parameters, 6 per row here. */
+  /** Most rows inserted by one statement. Postgres accepts at most 65535 bind parameters, 5 per row here. */
   val MaxRows = 1000
 
-  private val ColumnCount = 6
-  private val Placeholders: Sql = sql"?,?,?,?,?,?"
+  private val ColumnCount = 5
+  private val Placeholders: Sql = sql"?,?,?,?,?"
   private val CachedStatements = 64
 }

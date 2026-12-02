@@ -12,7 +12,7 @@ import org.apache.pekko.persistence.postgres.TablesTestSpec
   */
 class ReadJournalTablesTest extends TablesTestSpec {
   val readJournalTableConfiguration = readJournalConfig.journalTableConfiguration
-  private val queries = new ReadJournalQueries(readJournalTableConfiguration, includeDeleted = true)
+  private val queries = new ReadJournalQueries(readJournalTableConfiguration)
   private def quoted(name: String): String = "\"" + name + "\""
 
   "Read journal queries" should "be configured without a schema name when it is empty" in {

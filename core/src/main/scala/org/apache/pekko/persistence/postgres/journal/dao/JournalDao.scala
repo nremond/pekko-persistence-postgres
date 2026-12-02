@@ -33,11 +33,10 @@ trait JournalDao extends JournalDaoWithReadMessages {
   */
 trait JournalDaoWithReplay extends JournalDao {
 
-  /** Calls `recoveryCallback` with each event of the persistence id that is not deleted, with a sequence number from
-    * `fromSequenceNr` to `toSequenceNr` (both included), in sequence number order, at most `max` of them, one after the
-    * other (never concurrently), on a thread of the DAO's choosing. The future completes after the last call, or fails
-    * with the first error (reading, deserializing, or thrown by the callback), after which the callback is not called
-    * any more.
+  /** Calls `recoveryCallback` with each event of the persistence id, with a sequence number from `fromSequenceNr` to
+    * `toSequenceNr` (both included), in sequence number order, at most `max` of them, one after the other (never
+    * concurrently), on a thread of the DAO's choosing. The future completes after the last call, or fails with the
+    * first error (reading, deserializing, or thrown by the callback), after which the callback is not called any more.
     */
   def replayMessages(persistenceId: String, fromSequenceNr: Long, toSequenceNr: Long, max: Long)(
       recoveryCallback: PersistentRepr => Unit

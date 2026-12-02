@@ -20,12 +20,10 @@ class ReadJournalQueriesTest extends AnyFlatSpec with Matchers {
   import ReadJournalQueriesTest.readJournalConfig
 
   private val rowColumns =
-    """"ordering", "deleted", "persistence_id", "sequence_number", "message", "tags", "metadata""""
+    """"ordering", "persistence_id", "sequence_number", "message", "tags", "metadata""""
 
-  private def queries(includeDeleted: Boolean = true, overrides: String = ""): ReadJournalQueries = {
-    val config = readJournalConfig(overrides)
-    new ReadJournalQueries(config.journalTableConfiguration, includeDeleted)
-  }
+  private def queries(overrides: String = ""): ReadJournalQueries =
+    new ReadJournalQueries(readJournalConfig(overrides).journalTableConfiguration)
 
   it should "create SQL query for allPersistenceIdsDistinct" in {
     queries().allPersistenceIdsDistinct shouldBe """select distinct "persistence_id" from "journal" limit ?"""
@@ -56,22 +54,6 @@ class ReadJournalQueriesTest extends AnyFlatSpec with Matchers {
     queries().maxOrdering shouldBe """select max("ordering") from "journal""""
   }
 
-  it should "leave the logically deleted events out of the queries of events and persistence ids when they are excluded" in {
-    val q = queries(includeDeleted = false)
-    q.allPersistenceIdsDistinct shouldBe
-      """select distinct "persistence_id" from "journal" where "deleted" = false limit ?"""
-    q.messagesQuery shouldBe
-      s"""select $rowColumns from "journal" where "deleted" = false and "persistence_id" = ? and "sequence_number" >= ? and "sequence_number" <= ? order by "sequence_number" limit ?"""
-    q.messagesMinOrderingBoundedQuery shouldBe
-      s"""select $rowColumns from "journal" where "deleted" = false and "persistence_id" = ? and "sequence_number" >= ? and "sequence_number" <= ? and "ordering" >= ? order by "sequence_number" limit ?"""
-    q.eventsByTag shouldBe
-      s"""select $rowColumns from "journal" where "deleted" = false and "tags" @> ? and ("ordering" > ? and "ordering" <= ?) order by "ordering""""
-    // The journal sequence covers every row
-    q.orderingByOrdering shouldBe
-      """select "ordering" from "journal" where "ordering" > ? order by "ordering" limit ?"""
-    q.maxOrdering shouldBe """select max("ordering") from "journal""""
-  }
-
   it should "use the configured schema, table and column names, quoted" in {
     val q = queries(overrides = """
         |tables.journal {
@@ -79,6 +61,7 @@ class ReadJournalQueriesTest extends AnyFlatSpec with Matchers {
         |  tableName = "my_journal"
         |  columnNames {
         |    ordering = "ord"
+        |    # not read any more (the journal has no deleted column): ignored
         |    deleted = "del"
         |    persistenceId = "pid"
         |    sequenceNumber = "seq_nr"
@@ -87,7 +70,7 @@ class ReadJournalQueriesTest extends AnyFlatSpec with Matchers {
         |    metadata = "meta"
         |  }
         |}""".stripMargin)
-    val columns = """"ord", "del", "pid", "seq_nr", "msg", "my_tags", "meta""""
+    val columns = """"ord", "pid", "seq_nr", "msg", "my_tags", "meta""""
     q.allPersistenceIdsDistinct shouldBe """select distinct "pid" from "my_schema"."my_journal" limit ?"""
     q.messagesQuery shouldBe
       s"""select $columns from "my_schema"."my_journal" where "pid" = ? and "seq_nr" >= ? and "seq_nr" <= ? order by "seq_nr" limit ?"""

@@ -137,13 +137,8 @@ abstract class JournalPartitioningSpec(schemaType: SchemaType)
 
   }
 
-  protected def replayedPostgresMessage(
-      snr: Long,
-      pid: String,
-      writerUuid: String,
-      deleted: Boolean = false
-  ): ReplayedMessage =
-    ReplayedMessage(PersistentImpl(s"a-$snr", snr, pid, "", deleted, Actor.noSender, writerUuid, 0L, None))
+  protected def replayedPostgresMessage(snr: Long, pid: String, writerUuid: String): ReplayedMessage =
+    ReplayedMessage(PersistentImpl(s"a-$snr", snr, pid, "", false, Actor.noSender, writerUuid, 0L, None))
 
 }
 

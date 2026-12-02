@@ -40,7 +40,7 @@ trait BaseByteArrayJournalDao
   implicit val ec: ExecutionContext
   implicit val mat: Materializer
 
-  import journalConfig.daoConfig.{logicalDelete, replayBatchSize}
+  import journalConfig.daoConfig.replayBatchSize
 
   val logger: Logger = LoggerFactory.getLogger(this.getClass)
 
@@ -56,17 +56,6 @@ trait BaseByteArrayJournalDao
     journalConfig.useJournalMetadata,
     minOrderingFromMetadata
   )
-
-  // This logging may block since we don't control how the user will configure logback
-  // We can't use a Pekko logging neither because we don't have an ActorSystem in scope and
-  // we should not introduce another dependency here.
-  // Therefore, we make sure we only log a warning for logical deletes once
-  lazy val logWarnAboutLogicalDeletionDeprecation: Unit = {
-    logger.warn(
-      "Logical deletion of events is deprecated and will be removed. " +
-        "To disable it in this current version you must set the property 'pekko-persistence-postgres.logicalDeletion.enable' to false."
-    )
-  }
 
   /** Writes serialized rows. Completes with `result` once they are written.
     *
@@ -137,20 +126,16 @@ trait BaseByteArrayJournalDao
       catch { case NonFatal(e) => Future.failed(e) }
   }
 
+  /** Deletes the events of `persistenceId` up to `maxSequenceNr`, the highest one included: one statement, one round
+    * trip. The highest sequence number of the persistence id must survive the deletion of its events (Pekko never
+    * reuses a sequence number, and [[org.apache.pekko.persistence.journal.JournalSpec]] checks it): it comes from the
+    * journal metadata table, whose `max_sequence_number` the delete leaves as it was. Without `use-journal-metadata`,
+    * nothing would keep it, so the delete fails instead, before touching the journal.
+    */
   override def delete(persistenceId: String, maxSequenceNr: Long): Future[Unit] =
-    if (logicalDelete) {
-      // We only log a warning when user effectively deletes an event.
-      // The rationale here is that this feature is not so broadly used and the default
-      // is to have logical delete enabled.
-      // We don't want to log warnings for users that are not using this,
-      // so we make it happen only when effectively used.
-      logWarnAboutLogicalDeletionDeprecation
-      database.readers.run(connection => statements.markAsDeleted(connection, persistenceId, maxSequenceNr))
-    } else {
-      // We should keep journal record with highest sequence number in order to be compliant
-      // with @see [[org.apache.pekko.persistence.journal.JournalSpec]]
-      database.readers.run(connection => statements.hardDelete(connection, persistenceId, maxSequenceNr))
-    }
+    if (!journalConfig.useJournalMetadata)
+      Future.failed(new UnsupportedOperationException(BaseByteArrayJournalDao.DeleteNeedsJournalMetadata))
+    else database.readers.run(connection => statements.delete(connection, persistenceId, maxSequenceNr))
 
   def update(persistenceId: String, sequenceNr: Long, payload: AnyRef): Future[Done] = {
     val write = PersistentRepr(payload, sequenceNr, persistenceId)
@@ -191,7 +176,7 @@ trait BaseByteArrayJournalDao
         import io.circe.parser.parse
         val json = if (metadata eq null) Success(io.circe.Json.Null) else parse(metadata).toTry
         json.flatMap { meta =>
-          other.deserialize(JournalRow(0L, false, persistenceId, sequenceNr, message, Nil, meta)).map(_._1)
+          other.deserialize(JournalRow(0L, persistenceId, sequenceNr, message, Nil, meta)).map(_._1)
         }
     }
 
@@ -282,6 +267,15 @@ trait BaseByteArrayJournalDao
           }
       }
       .mapConcat(identity)
+}
+
+object BaseByteArrayJournalDao {
+
+  /** Why a delete fails without `use-journal-metadata`. */
+  val DeleteNeedsJournalMetadata: String =
+    "Deleting events needs postgres-journal.use-journal-metadata = on (and the journal_metadata table with its " +
+      "trigger): the journal deletes them all, the highest included, and only journal_metadata.max_sequence_number " +
+      "then keeps the highest sequence number of the persistence id, which must never be reused."
 }
 
 trait BaseJournalDaoWithReadMessages extends JournalDaoWithReadMessages {

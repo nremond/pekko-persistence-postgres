@@ -4,12 +4,13 @@ Version 0.10 replaces Slick and slick-pg with plain JDBC, and changes how the pl
 latency of every persistence call. What it stores does not change:
 
 - The journal, journal metadata, tags and snapshot rows keep their format (`metadata` jsonb with the same keys, `tags`
-  as `int[]` of tag ids, `message` and `snapshot` as the serialized bytes). Existing journals replay unchanged, other
-  services reading these tables are not affected, and no schema migration is needed.
+  as `int[]` of tag ids, `message` and `snapshot` as the serialized bytes), except for the journal's `deleted` column,
+  which 0.10 neither reads nor writes: drop it once every node runs 0.10, as described in
+  [Deleting events](#deleting-events-and-the-deleted-column). Existing journals replay unchanged.
 - The plugin classes and their configuration sections keep their names: `PostgresAsyncWriteJournal`,
   `PostgresSnapshotStore`, `PostgresReadJournal` (scaladsl and javadsl), `postgres-journal`, `postgres-snapshot-store`,
   `postgres-read-journal`, `tables.*`, `dao`, `use-shared-db`, `pekko-persistence-postgres.shared-databases`,
-  `pekko-persistence-postgres.database-provider-fqcn`, `logicalDeletion`, the tag cache and
+  `pekko-persistence-postgres.database-provider-fqcn`, the tag cache and
   `journal-sequence-retrieval` settings.
 
 ## Checklist
@@ -24,6 +25,9 @@ latency of every persistence call. What it stores does not change:
 4. If you wrote your own DAO, update its constructor: see [Custom DAOs](#custom-daos).
 5. Check the pool size of each database against the plugin's threads, and whether to pin their connections
    (`db.pin-connections`, off by default): see [Connections and threads](#connections-and-threads).
+6. Check that no journal row is marked deleted before upgrading, then drop the `deleted` column once every node runs
+   0.10. If your services delete events, enable `use-journal-metadata`: see
+   [Deleting events](#deleting-events-and-the-deleted-column).
 
 ## Breaking changes
 
@@ -174,6 +178,39 @@ What to check:
 - Snapshots are deserialized on the reader thread that loaded them: a serializer relying on the thread context class
   loader sees that of the thread that started the reader.
 
+### Deleting events and the `deleted` column
+
+Logical deletion is gone, and so is the journal's `deleted` column:
+
+- `deleteMessages` deletes every event of the persistence id up to the given sequence number, the highest included:
+  one `DELETE` statement. 0.9.x marked them deleted by default (logical deletion), and with logical deletion off it
+  deleted all but the highest one, which it kept marked deleted to remember the persistence id's highest sequence
+  number.
+- Nothing in the journal table remembers that number any more: the journal metadata table does, its
+  `max_sequence_number` being left as it was by a delete. So deleting events needs `use-journal-metadata = on` in
+  `postgres-journal` (with the `journal_metadata` table and its trigger). Without it, `deleteMessages` fails with an
+  `UnsupportedOperationException` and leaves the journal unchanged: the persistent actor gets a
+  `DeleteMessagesFailure`. Pekko never reuses a sequence number, and a journal that forgot it would hand an actor
+  whose events were all deleted the numbers it already used.
+- Replays and read journal queries no longer filter on `deleted`: every row in the journal table is an event.
+- Removed settings, ignored if still set: `pekko-persistence-postgres.logicalDeletion.enable`,
+  `postgres-journal.logicalDelete`, `postgres-read-journal.includeLogicallyDeleted`, and the `deleted` entry of
+  `tables.journal.columnNames`.
+
+Rollout, for each journal table:
+
+1. Before upgrading, check that no row is marked deleted: `select count(*) from journal where deleted;`. 0.10 would
+   replay such rows and deliver them to read journal queries. If some are, they are events deleted under 0.9.x: set up
+   `journal_metadata` (table, trigger, and a backfill of `max_sequence_number` from the journal) first, then
+   `delete from journal where deleted;`, so that the persistence ids whose every event was deleted keep their highest
+   sequence number.
+2. Deploy 0.10 on every node. It inserts rows without the `deleted` column, whose default (`false`) fills it, so the
+   0.9.x nodes still running during a rolling deployment keep working.
+3. Once no 0.9.x node writes to the journal, and no other service reading the table selects `deleted`, drop it:
+   `alter table journal drop column deleted;`. On a partitioned table, dropping it on the parent drops it on every
+   partition. Dropping a column does not rewrite the table, but it takes an `ACCESS EXCLUSIVE` lock for a moment: set a
+   `lock_timeout` so that it gives up rather than queues behind a long-running query.
+
 ### Behaviour changes
 
 - Partitioned layout (`PartitionedJournalDao`): a write is one round trip (`nextval` inside the INSERT, with
@@ -215,12 +252,12 @@ What to check:
 
 pganalyze groups statements by their fingerprint (the parse tree, constants and parameters left out). Most of the
 plugin's statements keep the fingerprint they had with Slick, with or without a `schemaName`, so their series continue
-across the upgrade. Where Slick qualified the columns of a `WHERE` clause (the journal's in-place update and logical
-delete, the snapshot deletes), the plugin qualifies them the same way, with the schema when one is configured:
+across the upgrade. Where Slick qualified the columns of a `WHERE` clause (the journal's in-place update and delete,
+the snapshot deletes), the plugin qualifies them the same way, with the schema when one is configured:
 
 - the journal INSERT of the plain and nested partitions layouts (one row or several: a multi-row INSERT has the
   fingerprint of the single-row one), the highest sequence number without journal metadata, the journal's in-place
-  update and logical delete;
+  update, and the delete, written as 0.9.x wrote its hard delete;
 - the read journal's queries: persistence ids, events by persistence id (with and without the `ordering` bound),
   events by tag, the next orderings and the highest ordering, the journal metadata's orderings;
 - the snapshot upsert, selects and deletes, and the tag id lookup.
@@ -231,14 +268,15 @@ Some change by design, to save round trips, and start new series:
   now a subquery of the replay), and the highest sequence number with journal metadata is one `coalesce` statement;
 - the partitioned layout's INSERT takes `nextval` itself and returns the orderings; its first write reads
   `pg_sequence_last_value`;
-- the hard delete is one text of two statements, and a new tag is resolved with one find-or-insert statement;
+- a new tag is resolved with one find-or-insert statement;
+- the journal's events-by-persistence-id statement no longer filters on `deleted` (the column is gone), and no longer
+  runs for recoveries, which use the 3-column replay;
 - a snapshot load or delete whose criteria have a lower bound runs a statement with all four bounds (0.9.x ran the
   statement of the upper bounds).
 
 Series that stop: `nextval ... generate_series` (the partitioned layout's orderings), the separate journal metadata
-lookup, the select of the highest event marked deleted, the tag `insert ... returning`, and the `BEGIN`/`COMMIT`
-around writes. The journal's events-by-persistence-id statement keeps its fingerprint but no longer runs for
-recoveries, which use the 3-column replay.
+lookup, the logical delete and the select of the highest event marked deleted, the tag `insert ... returning`, and the
+`BEGIN`/`COMMIT` around writes.
 
 The multi-row INSERT's text depends on its number of rows: `pg_stat_statements` keeps one entry per row count (check
 `pg_stat_statements.max` on a busy journal database), which pganalyze still groups, and its calls count batches rather
@@ -351,6 +389,9 @@ API changes for code extending the plugin's DAOs:
 - `FlatJournalDao.tagDao` is now typed `TagDao` (it was `SimpleTagDao`).
 - Added: `db.Sql`, the type of every statement's text, and `db.Jdbc`, which runs one. The `*Queries` and
   `JournalStatements` classes hold `Sql` values (an `Sql` is a `String` for its readers).
+- Journal rows: `JournalRow` lost its `deleted` field, and `JournalTableColumnNames` its `deleted` column name.
+  `BaseByteArrayJournalDaoConfig.logicalDelete` and `ReadJournalConfig.includeDeleted` are removed;
+  `ReadJournalQueries` takes only the journal table configuration.
 - Added, with default implementations: `TagIdResolver.cachedIdsFor` and
   `PersistentReprSerializer.serializeSynchronously` (the synchronous write path when every tag id is cached).
 - Added: `JournalDaoWithReplay` (`replayMessages`),

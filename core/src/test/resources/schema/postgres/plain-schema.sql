@@ -4,7 +4,6 @@ CREATE TABLE IF NOT EXISTS public.journal
 (
     ordering        BIGSERIAL,
     sequence_number BIGINT                NOT NULL,
-    deleted         BOOLEAN DEFAULT FALSE NOT NULL,
     persistence_id  TEXT                  NOT NULL,
     message         BYTEA                 NOT NULL,
     tags            int[],

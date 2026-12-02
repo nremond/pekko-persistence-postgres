@@ -6,8 +6,8 @@
 package org.apache.pekko.persistence.postgres.journal
 
 import com.typesafe.config.{Config, ConfigFactory}
-import org.apache.pekko.actor.{Actor, ActorRef}
-import org.apache.pekko.persistence.{AtomicWrite, CapabilityFlag, PersistentImpl, PersistentRepr}
+import org.apache.pekko.actor.ActorRef
+import org.apache.pekko.persistence.{AtomicWrite, CapabilityFlag, PersistentRepr}
 import org.apache.pekko.persistence.JournalProtocol.{
   RecoverySuccess,
   ReplayedMessage,
@@ -35,6 +35,7 @@ import scala.concurrent.duration.*
 
 abstract class PostgresJournalSpec(config: String, schemaType: SchemaType)
     extends JournalSpec(ConfigFactory.load(config))
+    with JournalDeletionTestCases(JournalDeletionTestCases.useJournalMetadata(ConfigFactory.load(config)))
     with BeforeAndAfterAll
     with BeforeAndAfterEach
     with ScalaFutures
@@ -249,16 +250,11 @@ trait PartitionedJournalSpecTestCases {
       }
     }
   }
-
-  def replayedPostgresMessage(snr: Long, pid: String, deleted: Boolean = false): ReplayedMessage =
-    ReplayedMessage(PersistentImpl(s"a-$snr", snr, pid, "", deleted, Actor.noSender, writerUuid, 0L, None))
 }
 
 class NestedPartitionsJournalSpec extends PostgresJournalSpec("nested-partitions-application.conf", NestedPartitions)
 class NestedPartitionsJournalSpecSharedDb
     extends PostgresJournalSpec("nested-partitions-shared-db-application.conf", NestedPartitions)
-class NestedPartitionsJournalSpecPhysicalDelete
-    extends PostgresJournalSpec("nested-partitions-application-with-hard-delete.conf", NestedPartitions)
 
 class NestedPartitionsJournalSpecUseJournalMetadata
     extends PostgresJournalSpec("nested-partitions-application-with-use-journal-metadata.conf", NestedPartitions)
@@ -269,9 +265,6 @@ class PartitionedJournalSpec
 class PartitionedJournalSpecSharedDb
     extends PostgresJournalSpec("partitioned-shared-db-application.conf", Partitioned)
     with PartitionedJournalSpecTestCases
-class PartitionedJournalSpecPhysicalDelete
-    extends PostgresJournalSpec("partitioned-application-with-hard-delete.conf", Partitioned)
-    with PartitionedJournalSpecTestCases
 
 class PartitionedJournalSpecUseJournalMetadata
     extends PostgresJournalSpec("partitioned-application-with-use-journal-metadata.conf", Partitioned)
@@ -279,7 +272,6 @@ class PartitionedJournalSpecUseJournalMetadata
 
 class PlainJournalSpec extends PostgresJournalSpec("plain-application.conf", Plain)
 class PlainJournalSpecSharedDb extends PostgresJournalSpec("plain-shared-db-application.conf", Plain)
-class PlainJournalSpecPhysicalDelete extends PostgresJournalSpec("plain-application-with-hard-delete.conf", Plain)
 // The plugin's threads pin their connections (pin-connections = on; off by default)
 class PlainPinnedJournalSpec extends PostgresJournalSpec("plain-application-pinned.conf", Plain)
 class PlainJournalSpecUseJournalMetadata

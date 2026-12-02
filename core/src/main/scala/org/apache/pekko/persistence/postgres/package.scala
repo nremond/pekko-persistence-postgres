@@ -10,7 +10,6 @@ import io.circe.Json
 package object postgres {
   final case class JournalRow(
       ordering: Long,
-      deleted: Boolean,
       persistenceId: String,
       sequenceNumber: Long,
       message: Array[Byte],

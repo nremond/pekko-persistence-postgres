@@ -18,11 +18,8 @@ import org.apache.pekko.persistence.postgres.db.Sql.{++, identifier as quote, qu
   * [[org.apache.pekko.persistence.postgres.db.RowCodecs.readJournalRow]]. The JDBC driver prepares a statement on the
   * server once the same text ran a few times on a connection, which is why the text of a query never changes from one
   * call to the next.
-  *
-  * @param includeDeleted
-  *   whether the queries of events and persistence ids return the logically deleted events
   */
-class ReadJournalQueries(journalTableCfg: JournalTableConfiguration, includeDeleted: Boolean) {
+class ReadJournalQueries(journalTableCfg: JournalTableConfiguration) {
   private val names = journalTableCfg.columnNames
   private val table = qualified(journalTableCfg.schemaName, journalTableCfg.tableName)
   private val ordering = quote(names.ordering)
@@ -32,7 +29,6 @@ class ReadJournalQueries(journalTableCfg: JournalTableConfiguration, includeDele
   private val rowColumns = Sql.join(
     List(
       names.ordering,
-      names.deleted,
       names.persistenceId,
       names.sequenceNumber,
       names.message,
@@ -41,20 +37,15 @@ class ReadJournalQueries(journalTableCfg: JournalTableConfiguration, includeDele
     ).map(quote),
     ", "
   )
-  // The condition leaving out the logically deleted events, followed by "and", when they are not included
-  private val notDeletedAnd: Sql = if (includeDeleted) sql"" else sql"${quote(names.deleted)} = false and "
 
   /** `limit`: the distinct persistence ids. */
-  val allPersistenceIdsDistinct: Sql = {
-    val where: Sql = if (includeDeleted) sql"" else sql" where ${quote(names.deleted)} = false"
-    sql"select distinct $persistenceId from $table$where limit ?"
-  }
+  val allPersistenceIdsDistinct: Sql = sql"select distinct $persistenceId from $table limit ?"
 
   /** `persistence_id, from sequence number, to sequence number (both inclusive), limit`: the events of a persistence
     * id, by sequence number.
     */
   val messagesQuery: Sql =
-    sql"select $rowColumns from $table where $notDeletedAnd$persistenceId = ? and $sequenceNumber >= ? and " ++
+    sql"select $rowColumns from $table where $persistenceId = ? and $sequenceNumber >= ? and " ++
       sql"$sequenceNumber <= ? order by $sequenceNumber limit ?"
 
   /** `persistence_id, from sequence number, to sequence number (both inclusive), lowest ordering, limit`: as
@@ -62,7 +53,7 @@ class ReadJournalQueries(journalTableCfg: JournalTableConfiguration, includeDele
     * only hold lower orderings.
     */
   val messagesMinOrderingBoundedQuery: Sql =
-    sql"select $rowColumns from $table where $notDeletedAnd$persistenceId = ? and $sequenceNumber >= ? and " ++
+    sql"select $rowColumns from $table where $persistenceId = ? and $sequenceNumber >= ? and " ++
       sql"$sequenceNumber <= ? and $ordering >= ? order by $sequenceNumber limit ?"
 
   /** `tag ids (an event must carry all of them), after ordering (exclusive), up to ordering (inclusive)`: the events of
@@ -71,10 +62,10 @@ class ReadJournalQueries(journalTableCfg: JournalTableConfiguration, includeDele
   val eventsByTag: Sql =
     // The ordering window in parentheses, as 0.9.x (Slick) wrote it: Postgres keeps it as a node of its own in the
     // parse tree, so the statement keeps its fingerprint in pg_stat_statements and pganalyze
-    sql"select $rowColumns from $table where $notDeletedAnd${quote(names.tags)} @> ? and ($ordering > ? and " ++
+    sql"select $rowColumns from $table where ${quote(names.tags)} @> ? and ($ordering > ? and " ++
       sql"$ordering <= ?) order by $ordering"
 
-  /** `after ordering (exclusive), limit`: the next orderings of the journal, logically deleted events included (for the
+  /** `after ordering (exclusive), limit`: the next orderings of the journal (for the
     * [[org.apache.pekko.persistence.postgres.query.JournalSequenceActor JournalSequenceActor]]).
     */
   val orderingByOrdering: Sql = sql"select $ordering from $table where $ordering > ? order by $ordering limit ?"

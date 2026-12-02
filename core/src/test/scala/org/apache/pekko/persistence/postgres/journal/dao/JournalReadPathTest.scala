@@ -3,6 +3,7 @@ package journal.dao
 
 import com.typesafe.config.ConfigValueFactory
 import org.apache.pekko.persistence.{AtomicWrite, PersistentRepr}
+import org.apache.pekko.persistence.postgres.config.{ConfigKeys, JournalConfig}
 import org.apache.pekko.persistence.postgres.db.{DatabaseExtension, PostgresDatabase, TestDataSources}
 import org.apache.pekko.persistence.postgres.util.Schema.Plain
 import org.apache.pekko.stream.scaladsl.Sink
@@ -22,6 +23,12 @@ class JournalReadPathTest
 
   private var database: PostgresDatabase = _
   private lazy val dao = new FlatJournalDao(database, journalConfig, serialization)
+  // Deleting events needs use-journal-metadata: the same journal, through a DAO with it on
+  private lazy val metadataDao = new FlatJournalDao(
+    database,
+    new JournalConfig(cfg.withValue(ConfigKeys.useJournalMetadata, ConfigValueFactory.fromAnyRef(true))),
+    serialization
+  )
 
   override def beforeAll(): Unit = {
     super.beforeAll()
@@ -37,14 +44,18 @@ class JournalReadPathTest
   // Events 1 to n of a new persistence id
   private def writeEvents(n: Int): String = {
     val pid = s"read-${UUID.randomUUID()}"
-    val writes = (1 to n).map(seqNr => AtomicWrite(PersistentRepr(s"e$seqNr", seqNr.toLong, pid)))
-    dao.asyncWriteMessages(writes).futureValue shouldBe Nil
+    writeEvents(pid, 1 to n)
     pid
   }
 
-  private def replay(pid: String, from: Long, to: Long, max: Long): List[Long] = {
+  private def writeEvents(pid: String, seqNrs: Range, on: FlatJournalDao = dao): Unit = {
+    val writes = seqNrs.map(seqNr => AtomicWrite(PersistentRepr(s"e$seqNr", seqNr.toLong, pid)))
+    on.asyncWriteMessages(writes).futureValue shouldBe Nil
+  }
+
+  private def replay(pid: String, from: Long, to: Long, max: Long, on: FlatJournalDao = dao): List[Long] = {
     val replayed = new ConcurrentLinkedQueue[PersistentRepr]()
-    dao.replayMessages(pid, from, to, max)(replayed.add(_): Unit).futureValue
+    on.replayMessages(pid, from, to, max)(replayed.add(_): Unit).futureValue
     val events = replayed.asScala.toList
     events.foreach(repr => repr.payload shouldBe s"e${repr.sequenceNr}")
     events.map(_.sequenceNr)
@@ -73,9 +84,9 @@ class JournalReadPathTest
 
   it should "skip the deleted events, and count only the others towards the maximum" in {
     val pid = writeEvents(10)
-    dao.delete(pid, 4).futureValue
-    replay(pid, 1, Long.MaxValue, Long.MaxValue) shouldBe (5L to 10L).toList
-    replay(pid, 1, Long.MaxValue, 4) shouldBe (5L to 8L).toList
+    metadataDao.delete(pid, 4).futureValue
+    replay(pid, 1, Long.MaxValue, Long.MaxValue, metadataDao) shouldBe (5L to 10L).toList
+    replay(pid, 1, Long.MaxValue, 4, metadataDao) shouldBe (5L to 8L).toList
   }
 
   it should "fail with the first error of the callback, and not call it again" in {
@@ -104,6 +115,10 @@ class JournalReadPathTest
       .futureValue
     calls.asScala.toList shouldBe List(1L, 2L, 3L)
   }
+
+  // A recovery: the highest sequence number, then the replay
+  private def recover(pid: String, from: Long, to: Long, max: Long, on: FlatJournalDao = dao): (Long, List[Long]) =
+    (on.highestSequenceNr(pid, math.max(0L, from - 1)).futureValue, replay(pid, from, to, max, on))
 
   "Recoveries" should "be served many at once" in {
     val pids = (1 to 100).map(_ => writeEvents(4)).toVector
@@ -139,9 +154,28 @@ class JournalReadPathTest
     dao.highestSequenceNr("no-such-pid", 0).futureValue shouldBe 0L
     val pid = writeEvents(7)
     dao.highestSequenceNr(pid, 0).futureValue shouldBe 7L
-    // hard to tell apart from the logical deletion here: the highest event stays either way
-    dao.delete(pid, 7).futureValue
-    dao.highestSequenceNr(pid, 0).futureValue shouldBe 7L
+    metadataDao.highestSequenceNr(pid, 0).futureValue shouldBe 7L
+  }
+
+  it should "stay where it was once every event is deleted (use-journal-metadata), the next write following it" in {
+    val pid = writeEvents(7)
+    metadataDao.delete(pid, Long.MaxValue).futureValue
+    TestDataSources.queryLongs(s"select count(*) from journal where persistence_id = '$pid'") shouldBe List(0L)
+    metadataDao.highestSequenceNr(pid, 0).futureValue shouldBe 7L
+    recover(pid, 1, Long.MaxValue, Long.MaxValue, metadataDao) shouldBe ((7L, Nil))
+    // what Pekko writes next, from the highest sequence number recovered
+    writeEvents(pid, 8 to 9, metadataDao)
+    recover(pid, 1, Long.MaxValue, Long.MaxValue, metadataDao) shouldBe ((9L, List(8L, 9L)))
+  }
+
+  "Deleting events" should "fail without use-journal-metadata, and leave every event" in {
+    val pid = writeEvents(7)
+    List(4L, 7L, Long.MaxValue).foreach { toSequenceNr =>
+      val failure = dao.delete(pid, toSequenceNr).failed.futureValue
+      failure shouldBe an[UnsupportedOperationException]
+      failure.getMessage shouldBe BaseByteArrayJournalDao.DeleteNeedsJournalMetadata
+    }
+    recover(pid, 1, Long.MaxValue, Long.MaxValue) shouldBe ((7L, (1L to 7L).toList))
   }
 
   "An in-place update" should "replace the payload of an event and keep its tags" in {

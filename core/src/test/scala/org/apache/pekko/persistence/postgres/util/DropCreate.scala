@@ -14,6 +14,9 @@ object Schema {
     def resourceNamePrefix: String
     lazy val schema: String = s"schema/postgres/$resourceNamePrefix-schema.sql"
     lazy val configName: String = s"${resourceNamePrefix}-application.conf"
+
+    /** The configuration of the layout with `postgres-journal.use-journal-metadata` on, which deleting events needs. */
+    lazy val useJournalMetadataConfigName: String = s"${resourceNamePrefix}-application-with-use-journal-metadata.conf"
   }
 
   case object Plain extends SchemaType {

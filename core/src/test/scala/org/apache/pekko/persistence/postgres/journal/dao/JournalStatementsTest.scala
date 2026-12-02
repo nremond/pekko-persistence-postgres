@@ -12,7 +12,7 @@ class JournalStatementsTest extends AnyFlatSpec with Matchers {
   private def statements(cfg: JournalConfig = defaults): JournalStatements =
     new JournalStatements(cfg.journalTableConfiguration, cfg.journalMetadataTableConfiguration, false, false)
 
-  private val columns = """"ordering", "deleted", "persistence_id", "sequence_number", "message", "tags", "metadata""""
+  private val columns = """"ordering", "persistence_id", "sequence_number", "message", "tags", "metadata""""
 
   "The journal statements" should "read the highest sequence number of a persistence id" in {
     statements().highestSequenceNrSql shouldBe
@@ -25,32 +25,33 @@ class JournalStatementsTest extends AnyFlatSpec with Matchers {
       """(select max("sequence_number") from "journal" where "persistence_id" = ?))"""
   }
 
-  it should "read the events of a persistence id that are not deleted, in sequence number order" in {
+  it should "read the events of a persistence id, in sequence number order" in {
     statements().messagesSql shouldBe
-      s"""select $columns from "journal" where "persistence_id" = ? and "deleted" = false """ +
+      s"""select $columns from "journal" where "persistence_id" = ? """ +
       """and "sequence_number" >= ? and "sequence_number" <= ? order by "sequence_number" limit ?"""
   }
 
   it should "bound the ordering of the events with the min_ordering of the journal metadata, in the same statement" in {
     statements().messagesMinOrderingBoundedSql shouldBe
-      s"""select $columns from "journal" where "persistence_id" = ? and "deleted" = false """ +
+      s"""select $columns from "journal" where "persistence_id" = ? """ +
       """and "sequence_number" >= ? and "sequence_number" <= ? and "ordering" >= coalesce((select "min_ordering" """ +
       """from "journal_metadata" where "persistence_id" = ? limit 1), ?) order by "sequence_number" limit ?"""
   }
 
-  it should "mark events as deleted" in {
-    statements().markAsDeletedSql shouldBe
-      // the WHERE columns qualified as 0.9.x (Slick) wrote them: the statement keeps its pganalyze fingerprint
-      """update "journal" set "deleted" = true where "journal"."persistence_id" = ? and "journal"."sequence_number" """ +
-      """<= ? and "journal"."deleted" = false"""
+  it should "read only the sequence number, payload and metadata of the events a replay delivers" in {
+    statements().replayedMessagesSql shouldBe
+      """select "sequence_number", "message", "metadata" from "journal" where "persistence_id" = ? """ +
+      """and "sequence_number" >= ? and "sequence_number" <= ? order by "sequence_number" limit ?"""
+    statements().replayedMessagesMinOrderingBoundedSql shouldBe
+      """select "sequence_number", "message", "metadata" from "journal" where "persistence_id" = ? """ +
+      """and "sequence_number" >= ? and "sequence_number" <= ? and "ordering" >= coalesce((select "min_ordering" """ +
+      """from "journal_metadata" where "persistence_id" = ? limit 1), ?) order by "sequence_number" limit ?"""
   }
 
-  it should "mark events as deleted and delete those below the highest one marked, in one round trip" in {
-    statements().hardDeleteSql shouldBe
-      """update "journal" set "deleted" = true where "journal"."persistence_id" = ? and "journal"."sequence_number" """ +
-      """<= ? and "journal"."deleted" = false;""" +
-      "\n" + """delete from "journal" where "persistence_id" = ? and "sequence_number" < """ +
-      """(select max("sequence_number") from "journal" where "persistence_id" = ? and "deleted" = true)"""
+  it should "delete the events of a persistence id up to a sequence number, the highest one included" in {
+    statements().deleteSql shouldBe
+      // the WHERE columns qualified as 0.9.x (Slick) wrote its hard delete: it keeps its pganalyze fingerprint
+      """delete from "journal" where "journal"."persistence_id" = ? and "journal"."sequence_number" <= ?"""
   }
 
   it should "replace the payload and metadata of an event" in {
@@ -80,15 +81,21 @@ class JournalStatementsTest extends AnyFlatSpec with Matchers {
     s.highestSequenceNrFromMetadataSql shouldBe
       """select coalesce((select "max_seq" from "meta_schema"."my_metadata" where "meta_pid" = ? limit 1), """ +
       """(select max("seq_nr") from "my_schema"."my_journal" where "pid" = ?))"""
+    s.messagesSql shouldBe
+      """select "ord", "pid", "seq_nr", "message", "tags", "metadata" from "my_schema"."my_journal" """ +
+      """where "pid" = ? and "seq_nr" >= ? and "seq_nr" <= ? order by "seq_nr" limit ?"""
     s.messagesMinOrderingBoundedSql shouldBe
-      """select "ord", "deleted", "pid", "seq_nr", "message", "tags", "metadata" from "my_schema"."my_journal" """ +
-      """where "pid" = ? and "deleted" = false and "seq_nr" >= ? and "seq_nr" <= ? and "ord" >= coalesce((select """ +
+      """select "ord", "pid", "seq_nr", "message", "tags", "metadata" from "my_schema"."my_journal" """ +
+      """where "pid" = ? and "seq_nr" >= ? and "seq_nr" <= ? and "ord" >= coalesce((select """ +
       """"min_ord" from "meta_schema"."my_metadata" where "meta_pid" = ? limit 1), ?) order by "seq_nr" limit ?"""
-    s.hardDeleteSql should include("""delete from "my_schema"."my_journal" where "pid" = ? and "seq_nr" < """)
-    // With a schema, 0.9.x (Slick) qualified the WHERE columns of its updates with the schema too: same fingerprint
-    s.markAsDeletedSql shouldBe
-      """update "my_schema"."my_journal" set "deleted" = true where "my_schema"."my_journal"."pid" = ? and """ +
-      """"my_schema"."my_journal"."seq_nr" <= ? and "my_schema"."my_journal"."deleted" = false"""
+    s.replayedMessagesSql shouldBe
+      """select "seq_nr", "message", "metadata" from "my_schema"."my_journal" """ +
+      """where "pid" = ? and "seq_nr" >= ? and "seq_nr" <= ? order by "seq_nr" limit ?"""
+    // With a schema, 0.9.x (Slick) qualified the WHERE columns of its deletes and updates with the schema too: same
+    // fingerprint
+    s.deleteSql shouldBe
+      """delete from "my_schema"."my_journal" where "my_schema"."my_journal"."pid" = ? and """ +
+      """"my_schema"."my_journal"."seq_nr" <= ?"""
     s.updateSql shouldBe
       """update "my_schema"."my_journal" set "message" = ?, "metadata" = ? where "my_schema"."my_journal"."pid" = ? """ +
       """and "my_schema"."my_journal"."seq_nr" = ?"""

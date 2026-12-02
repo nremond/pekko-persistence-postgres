@@ -77,30 +77,20 @@ object RowCodecs {
       }
   }
 
-  /** A journal row as `select ordering, deleted, persistence_id, sequence_number, message, tags, metadata` returns it.
-    */
+  /** A journal row as `select ordering, persistence_id, sequence_number, message, tags, metadata` returns it. */
   val readJournalRow: ResultSet => JournalRow = rs =>
-    JournalRow(
-      rs.getLong(1),
-      rs.getBoolean(2),
-      rs.getString(3),
-      rs.getLong(4),
-      rs.getBytes(5),
-      getTags(rs, 6),
-      getJson(rs, 7)
-    )
+    JournalRow(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getBytes(4), getTags(rs, 5), getJson(rs, 6))
 
   /** Sets the columns of a journal row the database does not fill itself, from `index` on, in this order:
-    * `deleted, persistence_id, sequence_number, message, tags, metadata`. The plain and nested-partitions layouts leave
+    * `persistence_id, sequence_number, message, tags, metadata`. The plain and nested-partitions layouts leave
     * `ordering` to the column's sequence.
     */
   def setJournalRowColumns(ps: PreparedStatement, index: Int, row: JournalRow): Unit = {
-    ps.setBoolean(index, row.deleted)
-    ps.setString(index + 1, row.persistenceId)
-    ps.setLong(index + 2, row.sequenceNumber)
-    ps.setBytes(index + 3, row.message)
-    setTags(ps, index + 4, row.tags)
-    setJson(ps, index + 5, row.metadata)
+    ps.setString(index, row.persistenceId)
+    ps.setLong(index + 1, row.sequenceNumber)
+    ps.setBytes(index + 2, row.message)
+    setTags(ps, index + 3, row.tags)
+    setJson(ps, index + 4, row.metadata)
   }
 
   /** A snapshot row as `select persistence_id, sequence_number, created, snapshot, metadata` returns it. */

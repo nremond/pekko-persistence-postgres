@@ -14,7 +14,6 @@ class JdbcSpec extends SimpleSpec {
     executeSql("""drop table if exists jdbc_test;
         |create table jdbc_test (
         |  ordering bigserial,
-        |  deleted boolean default false not null,
         |  persistence_id text not null,
         |  sequence_number bigint not null,
         |  message bytea not null,
@@ -30,16 +29,15 @@ class JdbcSpec extends SimpleSpec {
   }
 
   private val insertSql =
-    sql"insert into jdbc_test (deleted, persistence_id, sequence_number, message, tags, metadata) values (?,?,?,?,?,?)"
+    sql"insert into jdbc_test (persistence_id, sequence_number, message, tags, metadata) values (?,?,?,?,?)"
   private val selectAll =
-    sql"select ordering, deleted, persistence_id, sequence_number, message, tags, metadata from jdbc_test order by ordering"
+    sql"select ordering, persistence_id, sequence_number, message, tags, metadata from jdbc_test order by ordering"
   private val insertBareSql =
     sql"insert into jdbc_test (persistence_id, sequence_number, message) values (?, ?, '\\x01')"
 
   private def row(seqNr: Long, tags: List[Int]): JournalRow =
     JournalRow(
       Long.MinValue,
-      deleted = false,
       "pid",
       seqNr,
       Array[Byte](1, 2, seqNr.toByte),
@@ -81,6 +79,14 @@ class JdbcSpec extends SimpleSpec {
     val read = Jdbc.option(c, selectAll)(Jdbc.NoParameters)(RowCodecs.readJournalRow).value
     read.tags shouldBe Nil
     read.metadata shouldBe Json.Null
+  }
+
+  it should "write and read journal rows in a table that still has the deleted column of 0.9.x" in withConnection { c =>
+    // While 0.9.x and 0.10 nodes share the journal, before the column is dropped: its default fills it
+    Jdbc.execute(c, sql"alter table jdbc_test add column deleted boolean default false not null")(Jdbc.NoParameters)
+    insert(c, row(1, List(3))) shouldBe 1
+    Jdbc.query(c, selectAll)(Jdbc.NoParameters)(RowCodecs.readJournalRow).map(_.sequenceNumber) shouldBe Vector(1L)
+    readStrings(c, sql"select deleted::text from jdbc_test") shouldBe Vector("false")
   }
 
   it should "set tags as an int[] parameter" in withConnection { c =>

@@ -18,7 +18,6 @@ object ConfigKeys {
 class JournalTableColumnNames(config: Config) {
   private val cfg = config.asConfig("tables.journal.columnNames")
   val ordering: String = cfg.as[String]("ordering", "ordering")
-  val deleted: String = cfg.as[String]("deleted", "deleted")
   val persistenceId: String = cfg.as[String]("persistenceId", "persistence_id")
   val sequenceNumber: String = cfg.as[String]("sequenceNumber", "sequence_number")
   val created: String = cfg.as[String]("created", "created")
@@ -110,9 +109,8 @@ class BaseByteArrayJournalDaoConfig(config: Config) {
   val batchSize: Int = config.asInt("batchSize", 400)
   val replayBatchSize: Int = config.asInt("replayBatchSize", 400)
   val parallelism: Int = config.asInt("parallelism", 8)
-  val logicalDelete: Boolean = config.asBoolean("logicalDelete", default = true)
   override def toString: String =
-    s"BaseByteArrayJournalDaoConfig($bufferSize,$batchSize,$replayBatchSize,$parallelism,$logicalDelete)"
+    s"BaseByteArrayJournalDaoConfig($bufferSize,$batchSize,$replayBatchSize,$parallelism)"
 }
 
 class ReadJournalPluginConfig(config: Config) {
@@ -184,9 +182,8 @@ class ReadJournalConfig(config: Config) {
   val refreshInterval: FiniteDuration = config.asFiniteDuration("refresh-interval", 1.second)
   val maxBufferSize: Int = config.as[String]("max-buffer-size", "500").toInt
   val addShutdownHook: Boolean = config.asBoolean("add-shutdown-hook", true)
-  val includeDeleted: Boolean = config.as[Boolean]("includeLogicallyDeleted", true)
   val useJournalMetadata: Boolean = config.asBoolean(ConfigKeys.useJournalMetadata, false)
 
   override def toString: String =
-    s"ReadJournalConfig($journalTableConfiguration,$journalMetadataTableConfiguration,$pluginConfig,$refreshInterval,$maxBufferSize,$addShutdownHook,$includeDeleted,$useJournalMetadata)"
+    s"ReadJournalConfig($journalTableConfiguration,$journalMetadataTableConfiguration,$pluginConfig,$refreshInterval,$maxBufferSize,$addShutdownHook,$useJournalMetadata)"
 }

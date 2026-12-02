@@ -111,7 +111,7 @@ class NestedPartitionsWritePathTest extends SharedActorSystemTestSpec("nested-pa
 
   private def job(pid: String, seqNrs: Seq[Long]): JournalWriteJob =
     new JournalWriteJob(
-      seqNrs.map(seqNr => JournalRow(Long.MinValue, false, pid, seqNr, Array[Byte](1), Nil, Json.obj())),
+      seqNrs.map(seqNr => JournalRow(Long.MinValue, pid, seqNr, Array[Byte](1), Nil, Json.obj())),
       Nil,
       null
     )

@@ -75,7 +75,6 @@ class ByteArrayJournalSerializer(serialization: Serialization, tagConverter: Tag
       )
     JournalRow(
       Long.MinValue,
-      persistentRepr.deleted,
       persistentRepr.persistenceId,
       persistentRepr.sequenceNr,
       serializedEvent,

@@ -16,7 +16,7 @@ class FlatReadJournalDao(
     val tagIdResolver: TagIdResolver
 )(implicit val ec: ExecutionContext, val mat: Materializer)
     extends BaseByteArrayReadJournalDao {
-  val queries = new ReadJournalQueries(readJournalConfig.journalTableConfiguration, readJournalConfig.includeDeleted)
+  val queries = new ReadJournalQueries(readJournalConfig.journalTableConfiguration)
   // Only deserializes: the tag resolver serves serialization
   val serializer: ByteArrayJournalSerializer = new ByteArrayJournalSerializer(serialization, tagIdResolver)
 }

@@ -22,6 +22,7 @@ import scala.concurrent.duration.*
 
 abstract class PostgresJournalPerfSpec(config: String, schemaType: SchemaType)
     extends JournalPerfSpec(ConfigFactory.load(config))
+    with JournalDeletionTestCases(JournalDeletionTestCases.useJournalMetadata(ConfigFactory.load(config)))
     with BeforeAndAfterAll
     with BeforeAndAfterEach
     with ScalaFutures
@@ -102,9 +103,6 @@ class NestedPartitionsJournalPerfSpec
 class NestedPartitionsJournalPerfSpecSharedDb
     extends PostgresJournalPerfSpec("nested-partitions-shared-db-application.conf", NestedPartitions)
 
-class NestedPartitionsJournalPerfSpecPhysicalDelete
-    extends PostgresJournalPerfSpec("nested-partitions-application-with-hard-delete.conf", NestedPartitions)
-
 class NestedPartitionsJournalPerfSpecUseJournalMetadata
     extends PostgresJournalPerfSpec("nested-partitions-application-with-use-journal-metadata.conf", NestedPartitions)
 
@@ -113,18 +111,12 @@ class PartitionedJournalPerfSpec extends PostgresJournalPerfSpec("partitioned-ap
 class PartitionedJournalPerfSpecSharedDb
     extends PostgresJournalPerfSpec("partitioned-shared-db-application.conf", Partitioned)
 
-class PartitionedJournalPerfSpecPhysicalDelete
-    extends PostgresJournalPerfSpec("partitioned-application-with-hard-delete.conf", Partitioned)
-
 class PartitionedJournalPerfSpecUseJournalMetadata
     extends PostgresJournalPerfSpec("partitioned-application-with-use-journal-metadata.conf", Partitioned)
 
 class PlainJournalPerfSpec extends PostgresJournalPerfSpec("plain-application.conf", Plain)
 
 class PlainJournalPerfSpecSharedDb extends PostgresJournalPerfSpec("plain-shared-db-application.conf", Plain)
-
-class PlainJournalPerfSpecPhysicalDelete
-    extends PostgresJournalPerfSpec("plain-application-with-hard-delete.conf", Plain)
 
 class PlainJournalPerfSpecUseJournalMetadata
     extends PostgresJournalPerfSpec("plain-application-with-use-journal-metadata.conf", Plain)

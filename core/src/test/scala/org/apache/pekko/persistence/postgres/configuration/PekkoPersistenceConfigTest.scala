@@ -31,7 +31,6 @@ class PekkoPersistenceConfigTest extends AnyFlatSpec with Matchers with OptionVa
       |        ordering = "ordering"
       |        persistenceId = "persistence_id"
       |        sequenceNumber = "sequence_number"
-      |        deleted = "deleted"
       |        tags = "tags"
       |        message = "message"
       |      }
@@ -48,8 +47,6 @@ class PekkoPersistenceConfigTest extends AnyFlatSpec with Matchers with OptionVa
       |  }
       |
       |  dao = "org.apache.pekko.persistence.postgres.journal.dao.FlatJournalDao"
-      |
-      |  logicalDelete = true
       |
       |  tags {
       |    cacheTtl = 30 minutes
@@ -159,8 +156,6 @@ class PekkoPersistenceConfigTest extends AnyFlatSpec with Matchers with OptionVa
     cfg.journalTableConfiguration.columnNames.persistenceId shouldBe "persistence_id"
     cfg.journalTableConfiguration.columnNames.sequenceNumber shouldBe "sequence_number"
     cfg.journalTableConfiguration.columnNames.tags shouldBe "tags"
-
-    cfg.daoConfig.logicalDelete shouldBe true
 
     cfg.tagsConfig.cacheTtl should equal(1.hour)
     cfg.tagsConfig.insertionRetryAttempts shouldBe 1

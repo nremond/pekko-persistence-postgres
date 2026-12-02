@@ -51,7 +51,7 @@ abstract class JournalSequenceActorTest(val schemaType: SchemaType) extends Quer
       val numberOfRows = 15000
       val rows =
         for (i <- 1 to numberOfRows)
-          yield JournalRow(generateId, deleted = false, "id", i, Array(0.toByte), Nil, emptyJson)
+          yield JournalRow(generateId, "id", i, Array(0.toByte), Nil, emptyJson)
       insertRows(rows.iterator)
       withJournalSequenceActor(maxTries = 100) { actor =>
         eventually {
@@ -65,7 +65,7 @@ abstract class JournalSequenceActorTest(val schemaType: SchemaType) extends Quer
     withActorSystem { implicit system: ActorSystem =>
       val elements = 100000
       insertRows((1 to elements).iterator.map { id =>
-        JournalRow(id, deleted = false, "id", id, Array(0.toByte), Nil, emptyJson)
+        JournalRow(id, "id", id, Array(0.toByte), Nil, emptyJson)
       })
 
       val startTime = System.currentTimeMillis()
@@ -87,7 +87,7 @@ abstract class JournalSequenceActorTest(val schemaType: SchemaType) extends Quer
       val firstElement = 100000000
       val lastElement = firstElement + (numElements * gapSize)
       insertRows((firstElement to lastElement by gapSize).iterator.map { id =>
-        JournalRow(id, deleted = false, "id", id, Array(0.toByte), Nil, emptyJson)
+        JournalRow(id, "id", id, Array(0.toByte), Nil, emptyJson)
       })
 
       withJournalSequenceActor(maxTries = 2) { actor =>
@@ -106,7 +106,7 @@ abstract class JournalSequenceActorTest(val schemaType: SchemaType) extends Quer
       // only even numbers, odd numbers are missing
       val idSeq = 2 to maxElement by 2
       insertRows(idSeq.iterator.map { id =>
-        JournalRow(id, deleted = false, "id", id, Array(0.toByte), Nil, emptyJson)
+        JournalRow(id, "id", id, Array(0.toByte), Nil, emptyJson)
       })
 
       val highestValue = maxElement

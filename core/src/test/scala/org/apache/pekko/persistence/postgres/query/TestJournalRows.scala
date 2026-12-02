@@ -20,7 +20,6 @@ object TestJournalRows {
     // `ordering`, then the columns of RowCodecs.setJournalRowColumns, in its order
     val columns = List(
       names.ordering,
-      names.deleted,
       names.persistenceId,
       names.sequenceNumber,
       names.message,

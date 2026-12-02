@@ -124,7 +124,7 @@ class ByteArrayJournalSerializerTest extends SharedActorSystemTestSpec with Scal
 
     def deserialized(meta: Json): PersistentRepr = {
       val serializer = new ByteArrayJournalSerializer(serialization, new FakeTagIdResolver())
-      val row = JournalRow(1L, false, "my-7", 2137L, payload.getBytes(Charset.forName("UTF-8")), Nil, meta)
+      val row = JournalRow(1L, "my-7", 2137L, payload.getBytes(Charset.forName("UTF-8")), Nil, meta)
 
       val result = serializer.deserialize(row)
 

@@ -38,13 +38,21 @@ class JournalStatementsTest extends AnyFlatSpec with Matchers {
       """from "journal_metadata" where "persistence_id" = ? limit 1), ?) order by "sequence_number" limit ?"""
   }
 
-  it should "bound the ordering of the replayed events to a window of partitions up to the max_ordering" in {
+  it should "read the journal metadata row of a persistence id" in {
+    statements().journalMetadataSql shouldBe
+      """select "max_sequence_number", "min_ordering", "max_ordering" from "journal_metadata" """ +
+      """where "persistence_id" = ? limit 1"""
+  }
+
+  it should "bound the ordering of the replayed events with parameters" in {
+    statements().replayedMessagesFromOrderingSql shouldBe
+      """select "sequence_number", "message", "metadata" from "journal" where "persistence_id" = ? and "deleted" = """ +
+      """false and "sequence_number" >= ? and "sequence_number" <= ? and "ordering" >= ? """ +
+      """order by "sequence_number" limit ?"""
     statements().replayedMessagesInWindowSql shouldBe
       """select "sequence_number", "message", "metadata" from "journal" where "persistence_id" = ? and "deleted" = """ +
-      """false and "sequence_number" >= ? and "sequence_number" <= ? and "ordering" >= coalesce((select """ +
-      """greatest("min_ordering", ("max_ordering" / ? - ?) * ?) from "journal_metadata" where "persistence_id" = ? """ +
-      """limit 1), ?) and "ordering" <= coalesce((select "max_ordering" from "journal_metadata" where """ +
-      """"persistence_id" = ? limit 1), ?) order by "sequence_number" limit ?"""
+      """false and "sequence_number" >= ? and "sequence_number" <= ? and "ordering" >= ? and "ordering" <= ? """ +
+      """order by "sequence_number" limit ?"""
   }
 
   it should "mark events as deleted" in {
@@ -94,11 +102,11 @@ class JournalStatementsTest extends AnyFlatSpec with Matchers {
       """select "ord", "deleted", "pid", "seq_nr", "message", "tags", "metadata" from "my_schema"."my_journal" """ +
       """where "pid" = ? and "deleted" = false and "seq_nr" >= ? and "seq_nr" <= ? and "ord" >= coalesce((select """ +
       """"min_ord" from "meta_schema"."my_metadata" where "meta_pid" = ? limit 1), ?) order by "seq_nr" limit ?"""
+    s.journalMetadataSql shouldBe
+      """select "max_seq", "min_ord", "max_ord" from "meta_schema"."my_metadata" where "meta_pid" = ? limit 1"""
     s.replayedMessagesInWindowSql shouldBe
       """select "seq_nr", "message", "metadata" from "my_schema"."my_journal" where "pid" = ? and "deleted" = false """ +
-      """and "seq_nr" >= ? and "seq_nr" <= ? and "ord" >= coalesce((select greatest("min_ord", ("max_ord" / ? - ?) """ +
-      """* ?) from "meta_schema"."my_metadata" where "meta_pid" = ? limit 1), ?) and "ord" <= coalesce((select """ +
-      """"max_ord" from "meta_schema"."my_metadata" where "meta_pid" = ? limit 1), ?) order by "seq_nr" limit ?"""
+      """and "seq_nr" >= ? and "seq_nr" <= ? and "ord" >= ? and "ord" <= ? order by "seq_nr" limit ?"""
     s.hardDeleteSql should include("""delete from "my_schema"."my_journal" where "pid" = ? and "seq_nr" < """)
     // With a schema, 0.9.x (Slick) qualified the WHERE columns of its updates with the schema too: same fingerprint
     s.markAsDeletedSql shouldBe

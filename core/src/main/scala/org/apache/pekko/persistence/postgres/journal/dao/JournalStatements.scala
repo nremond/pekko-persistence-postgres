@@ -386,7 +386,7 @@ final class JournalStatements(
   }
 }
 
-private[dao] object JournalStatements {
+private[postgres] object JournalStatements {
 
   /** A persistence id's row in the journal metadata table. */
   final case class JournalMetadata(maxSequenceNr: Long, minOrdering: Long, maxOrdering: Long)

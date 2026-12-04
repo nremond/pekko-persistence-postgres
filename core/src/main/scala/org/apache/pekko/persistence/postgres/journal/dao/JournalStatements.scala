@@ -89,8 +89,10 @@ final class JournalStatements(
   /** `persistence_id, from sequence number, to sequence number, persistence_id, lowest ordering otherwise, limit`:
     * [[messagesSql]] with `ordering` bounded from below by the persistence id's `min_ordering` in the journal metadata
     * table, when it has a row for it (by the fifth parameter otherwise, `Long.MinValue`): one statement, where the 0.9
-    * versions looked the bound up first. The subquery's value is known when the plan starts, early enough for Postgres
-    * to skip the partitions below it.
+    * versions looked the bound up first and passed it as a parameter. Postgres only knows the subquery's value when it
+    * runs the statement: it then skips the partitions below it, but planning opened and locked every partition and
+    * index of the journal first. Only [[foreachMessage]] reads it; replays bind the bound
+    * ([[replayedMessagesFromOrderingSql]]).
     */
   val messagesMinOrderingBoundedSql: Sql =
     sql"select $selectedColumns from $journal where $persistenceId = ? and $deleted = false " ++
@@ -109,18 +111,11 @@ final class JournalStatements(
     sql"select $replayedColumns from $journal where $persistenceId = ? and $deleted = false " ++
       sql"and $sequenceNumber >= ? and $sequenceNumber <= ? order by $sequenceNumber limit ?"
 
-  /** [[replayedMessagesSql]] with `ordering` bounded as in [[messagesMinOrderingBoundedSql]]. */
-  val replayedMessagesMinOrderingBoundedSql: Sql =
-    sql"select $replayedColumns from $journal where $persistenceId = ? and $deleted = false " ++
-      sql"and $sequenceNumber >= ? and $sequenceNumber <= ? and ${quote(columns.ordering)} >= coalesce((select " ++
-      sql"${quote(metadataColumns.minOrdering)} from $metadata where ${quote(metadataColumns.persistenceId)} = ? " ++
-      sql"limit 1), ?) order by $sequenceNumber limit ?"
-
   /** `persistence_id, from sequence number, to sequence number, lowest ordering, limit`: [[replayedMessagesSql]] with
     * `ordering` bounded from below by a parameter: a replay's bound from the journal metadata row it read, the
-    * persistence id's `min_ordering`. Unlike the bound of [[replayedMessagesMinOrderingBoundedSql]], a parameter is
-    * known when Postgres plans a custom plan, so that the plan leaves out the partitions below it and the statement
-    * opens and locks only the others (see [[BaseByteArrayJournalDao]]).
+    * persistence id's `min_ordering`. Unlike the subquery of [[messagesMinOrderingBoundedSql]], a parameter is known
+    * when Postgres plans a custom plan, so that the plan leaves out the partitions below it and the statement opens and
+    * locks only the others (see [[BaseByteArrayJournalDao]]).
     */
   val replayedMessagesFromOrderingSql: Sql =
     sql"select $replayedColumns from $journal where $persistenceId = ? and $deleted = false " ++
@@ -169,8 +164,6 @@ final class JournalStatements(
   private val highestSql =
     if (useJournalMetadata && !minOrderingFromMetadata) highestSequenceNrFromMetadataSql else highestSequenceNrSql
   private val foreachMessageSql = if (minOrderingFromMetadata) messagesMinOrderingBoundedSql else messagesSql
-  private val replayedSql =
-    if (minOrderingFromMetadata) replayedMessagesMinOrderingBoundedSql else replayedMessagesSql
 
   /** The highest sequence number of a persistence id, 0 without events: from the journal metadata table first with
     * `use-journal-metadata`.
@@ -251,7 +244,7 @@ final class JournalStatements(
       toSequenceNr: Long,
       limit: Long
   )(f: (Long, Array[Byte], String) => Unit): Int =
-    foreachRow(connection, replayedSql, persistenceId, fromSequenceNr, toSequenceNr, limit)(replayedRow(f))
+    foreachRow(connection, replayedMessagesSql, persistenceId, fromSequenceNr, toSequenceNr, limit)(replayedRow(f))
 
   /** As [[foreachReplayed]], with `ordering` bounded from below by `lowestOrdering`
     * ([[replayedMessagesFromOrderingSql]]).

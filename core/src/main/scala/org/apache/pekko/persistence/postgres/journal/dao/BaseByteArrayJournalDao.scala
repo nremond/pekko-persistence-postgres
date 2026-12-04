@@ -184,12 +184,12 @@ trait BaseByteArrayJournalDao
       }(ExecutionContext.parasitic)
   }
 
-  /** With [[replayPartitionWindows]], the journal metadata row read for the highest sequence number is kept for the
+  /** With [[minOrderingFromMetadata]], the journal metadata row read for the highest sequence number is kept for the
     * replay that follows it in a recovery (see [[Replay]]).
     */
   override def highestSequenceNr(persistenceId: String, fromSequenceNr: Long): Future[Long] =
     database.readers.run { connection =>
-      if (replayWindows.isEmpty) statements.highestSequenceNr(connection, persistenceId)
+      if (!minOrderingFromMetadata) statements.highestSequenceNr(connection, persistenceId)
       else {
         val metadata = statements.journalMetadata(connection, persistenceId)
         replayMetadata.put(persistenceId, metadata)
@@ -267,8 +267,8 @@ trait BaseByteArrayJournalDao
     private var remaining = max
     // The index in replayWindows of the window a batch reads first; replayWindows.length: none
     private var window = 0
-    // The persistence id's journal metadata row, which bounds the windows: looked up for the first batch
-    private var metadataRead = replayWindows.isEmpty
+    // The persistence id's journal metadata row, which bounds the windows and `min_ordering`: for the first batch
+    private var metadataRead = !minOrderingFromMetadata
     private var metadata: Option[JournalStatements.JournalMetadata] = None
 
     def start(): Future[Unit] = {
@@ -321,7 +321,7 @@ trait BaseByteArrayJournalDao
         }
         if (from <= end) window += 1
       }
-      if (from <= end && replayWindows.isEmpty)
+      if (from <= end && !minOrderingFromMetadata)
         count += statements.foreachReplayed(connection, persistenceId, from, toSequenceNr, limit - count)(deliver)
       else if (from <= end) {
         val lowest = metadata.fold(Long.MinValue)(_.minOrdering)

@@ -202,10 +202,10 @@ What to check:
   the nested one) and fails that write. The plain layout does not write DDL and quotes every identifier.
 - Tags: a tag used for the first time is resolved with one `INSERT ... ON CONFLICT` statement (PostgreSQL 9.5 or
   later).
-- Journal metadata (`use-journal-metadata`): the bounded replay of the partitioned layout takes one statement where
-  0.9.x ran two lookups, and so does the highest sequence number of the flat layouts. The partitioned layout reads
-  the highest sequence number from the journal metadata row alone, and from the journal only for a persistence id
-  without a row, as 0.9.x did: one statement that does both would lock every partition of the journal (see below).
+- Journal metadata (`use-journal-metadata`): the highest sequence number of the flat layouts takes one statement
+  where 0.9.x ran two lookups. The partitioned layout reads it from the journal metadata row alone, and from the
+  journal only for a persistence id without a row, as 0.9.x did: one statement that does both would lock every
+  partition of the journal (see below).
 - Replays of the partitioned layout with journal metadata no longer read every partition from the persistence id's
   first event. 0.9.x bounded `ordering` from below with the persistence id's `min_ordering`, so replaying the few
   events after a snapshot read every partition written since the persistence id's first event: the older the
@@ -221,15 +221,13 @@ What to check:
   number read of the recovery looked up just before (or, when the replay does not find it, a lookup in its first
   batch), gives the windows and the `min_ordering` of the statement without window. Postgres then plans each
   statement with the bounds and leaves the partitions outside them out of the plan, so that it opens and locks only
-  those it reads. Bounds that a statement computes itself, as 0.9.x's `min_ordering` subquery, only let Postgres skip
-  partitions as it runs the statement, after it opened and locked every partition and index; past 16 locks a backend
-  takes them in the shared lock table, where concurrent replays and reads wait on each other (`LWLock:LockManager`).
+  those it reads, as 0.9.x did with the `min_ordering` it looked up first. Bounds that a statement computes itself, in
+  a subquery, only let Postgres skip partitions as it runs the statement, after it opened and locked every partition
+  and index; past 16 locks a backend takes them in the shared lock table, where concurrent replays and reads wait on
+  each other (`LWLock:LockManager`). Replays without windows (`[]`) take `min_ordering` from the row the same way.
   These statements, and the journal metadata lookup, are sent unnamed (pgjdbc's `prepareThreshold` 0 for them alone),
   so that Postgres plans each execution with its values rather than switching to a generic plan, which holds every
-  partition; a `plan_cache_mode = force_generic_plan` would still force one. The read journal's windows still compute
-  their bounds in the statement. Passing those as parameters too is left for later: on a production journal, the
-  `LWLock:LockManager` waits measured negligible next to the reads from disk that the windows remove. Watch that wait
-  event as the partition count grows.
+  partition; a `plan_cache_mode = force_generic_plan` would still force one.
 - The read journal's events by persistence id (`eventsByPersistenceId`, `currentEventsByPersistenceId`, with the
   `PartitionedReadJournalDao` and `use-journal-metadata`) read windows of partitions the same way
   (`postgres-read-journal.partition-windows`, `[]` to read as 0.9.x did). The statement of a window also reads the
@@ -239,7 +237,10 @@ What to check:
   `min_ordering` each query ran first. After the windows miss events (a query that starts with old events), the next
   batches read from `min_ordering` directly until the query has read past them and caught up; while it waits on events
   that it does not see (deleted events left out by `includeLogicallyDeleted = false`), its polls read from
-  `min_ordering`, one statement each, as in 0.9.x.
+  `min_ordering`, one statement each, as in 0.9.x. Unlike the replays, these statements still compute their bounds
+  themselves, from the journal metadata table: each locks every partition of the journal and its indexes as it is
+  planned, where 0.9.x, which passed the `min_ordering` it looked up first, locked those from the persistence id's
+  first event. Watch the `LWLock:LockManager` waits as the partition count grows.
 - Snapshots: loads and deletes honour the lower bounds of the selection criteria (`minSequenceNr`, `minTimestamp`).
   0.9.x ignored them: a delete with a lower bound also deleted the snapshots below it, and a load could return one
   below it. Criteria without a lower bound behave and run as before: recovery (`SnapshotSelectionCriteria.Latest`)
@@ -266,9 +267,8 @@ delete, the snapshot deletes), the plugin qualifies them the same way, with the 
 
 Some change by design, to save round trips, and start new series:
 
-- a replay reads 3 columns instead of 7 (with or without the `min_ordering` bound of the partitioned layout, which is
-  now a subquery of the replay), and the highest sequence number of the flat layouts with journal metadata is one
-  `coalesce` statement;
+- a replay reads 3 columns instead of 7 (with or without the `min_ordering` bound of the partitioned layout), and the
+  highest sequence number of the flat layouts with journal metadata is one `coalesce` statement;
 - with journal metadata, the partitioned layout's highest sequence number reads the journal metadata row (a series of
   its own, with the replays that look it up), then `max(sequence_number)` only without a row; its replay first runs the
   statement of its window of partitions, and the statement bounded from `min_ordering` only for the replays that the
